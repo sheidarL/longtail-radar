@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LongTail Radar — Solana long-tail token dashboard</title>
+<meta name="description" content="Find, filter and risk-score long-tail Solana tokens with live CoinGecko data. Read-only wallet, transparent risk formula, decision log.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='42' fill='none' stroke='%2314f195' stroke-width='8'/%3E%3Ccircle cx='50' cy='50' r='9' fill='%239945ff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true"><span></span></div>
+    <div>
+      <h1>LongTail <em>Radar</em></h1>
+      <p>Solana long-tail tokens, ranked by consequence — not hype.</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="sourceBadge" class="badge badge-loading" title="Where the numbers on screen come from">● Loading…</span>
+    <button id="refreshBtn" class="btn btn-ghost" type="button">↻ Refresh</button>
+    <button id="walletBtn" class="btn btn-wallet" type="button">Connect Solana wallet</button>
+  </div>
+</header>
+
+<div id="sampleBanner" class="banner" hidden>
+  <strong>SAMPLE DATA</strong> — the CoinGecko API could not be reached (network or rate limit), so the table below shows
+  clearly-labelled illustrative sample tokens, <u>not</u> live prices. Press Refresh to retry the live API.
+</div>
+<div id="walletBar" class="wallet-bar" hidden></div>
+
+<main>
+  <section class="stats" aria-label="Summary statistics">
+    <div class="stat"><span class="stat-label">Tokens shown</span><strong id="statCount">–</strong><small id="statUniverse">of – in universe</small></div>
+    <div class="stat"><span class="stat-label">Median liquidity*</span><strong id="statLiq">–</strong><small>24h volume ÷ market cap</small></div>
+    <div class="stat"><span class="stat-label">Average risk score</span><strong id="statRisk">–</strong><small>0 = calmer · 100 = riskiest</small></div>
+    <div class="stat"><span class="stat-label">Gainers (24h)</span><strong id="statGainers">–</strong><small id="statUpdated">not loaded yet</small></div>
+  </section>
+
+  <section class="panel controls" aria-label="Filters">
+    <div class="controls-head">
+      <h2>Filter the long tail</h2>
+      <div class="controls-tools">
+        <label class="check"><input type="checkbox" id="excludeStables" checked> Exclude stablecoins</label>
+        <label class="check"><input type="checkbox" id="watchOnly"> ★ Watchlist only (<span id="watchCount">0</span>)</label>
+        <button id="exportCsvBtn" class="btn btn-ghost btn-sm" type="button">Export CSV</button>
+        <button id="resetBtn" class="btn btn-ghost btn-sm" type="button">Reset filters</button>
+      </div>
+    </div>
+    <div class="grid-controls">
+      <label class="field grow">Search name / symbol
+        <input id="searchInput" type="search" placeholder="e.g. ray, bonk, orca…" autocomplete="off">
+      </label>
+      <label class="field">Sort by
+        <select id="sortSelect">
+          <option value="volume">24h volume (high → low)</option>
+          <option value="liquidity">Liquidity ratio (high → low)</option>
+          <option value="riskAsc">Risk score (low → high)</option>
+          <option value="riskDesc">Risk score (high → low)</option>
+          <option value="mcapAsc">Market cap (small → large)</option>
+          <option value="change24">24h change (high → low)</option>
+          <option value="change7">7d change (high → low)</option>
+        </select>
+      </label>
+      <label class="field">Max market cap — the “long tail” ceiling
+        <select id="mcapSelect">
+          <option value="10000000">≤ $10M (micro)</option>
+          <option value="50000000">≤ $50M</option>
+          <option value="250000000" selected>≤ $250M (long tail)</option>
+          <option value="1000000000">≤ $1B</option>
+          <option value="Infinity">No ceiling (all Solana)</option>
+        </select>
+      </label>
+      <label class="field">Min 24h volume: <output id="volOut">$47.9k</output>
+        <input id="volRange" type="range" min="0" max="100" value="42" step="1">
+        <small class="hint">log scale, $0 – $10M</small>
+      </label>
+      <label class="field">Min liquidity ratio*: <output id="liqOut">0.5%</output>
+        <input id="liqRange" type="range" min="0" max="50" value="1" step="0.5">
+        <small class="hint">*volume ÷ market cap — a tradability proxy, not pool depth</small>
+      </label>
+      <label class="field">Max risk score: <output id="riskOut">100</output>
+        <input id="riskRange" type="range" min="10" max="100" value="100" step="1">
+        <small class="hint">formula below — nothing is a black box</small>
+      </label>
+    </div>
+    <details class="api-key">
+      <summary>CoinGecko API key (optional — raises rate limits)</summary>
+      <p>Works keyless against the public demo endpoint. If you claimed the hackathon Analyst plan (or have a free
+      Demo key), paste it here: it is stored only in your browser’s <code>localStorage</code> and sent as the
+      <code>x-cg-demo-api-key</code> header. Never commit a key to the repo — see <code>.env.example</code>.</p>
+      <div class="api-key-row">
+        <input id="apiKeyInput" type="password" placeholder="CG-…" autocomplete="off" spellcheck="false">
+        <button id="apiKeySave" class="btn btn-ghost btn-sm" type="button">Save &amp; reload data</button>
+        <button id="apiKeyClear" class="btn btn-ghost btn-sm" type="button">Clear</button>
+      </div>
+    </details>
+  </section>
+
+  <section class="panel table-panel" aria-label="Token table">
+    <div class="table-wrap">
+      <table id="tokenTable">
+        <thead>
+          <tr>
+            <th class="col-star" aria-label="Watchlist"></th>
+            <th>#</th>
+            <th>Token</th>
+            <th class="num">Price</th>
+            <th class="num">24h</th>
+            <th class="num">7d</th>
+            <th>Last 7 days</th>
+            <th class="num">Market cap</th>
+            <th class="num">24h volume</th>
+            <th class="num">Liquidity*</th>
+            <th>Risk score</th>
+          </tr>
+        </thead>
+        <tbody id="tokenBody">
+          <tr><td colspan="11" class="empty">Loading Solana-ecosystem tokens from CoinGecko…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="table-foot">Click any row for the full risk breakdown, Solana mint address and explorer links.
+    Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> ·
+    <span id="cacheNote"></span></p>
+  </section>
+
+  <div class="two-col">
+    <section class="panel" aria-label="Risk score formula">
+      <h2>Risk score — the exact formula</h2>
+      <p class="lede">Every token gets 0–100 (higher = riskier) from four visible ingredients. No ML, no vibes —
+      recompute any row by hand from the numbers in the table.</p>
+      <pre class="formula">risk = 35 × liquidityRisk + 25 × sizeRisk
+     + 25 × volatilityRisk + 15 × drawdownRisk
+
+liquidityRisk  = clamp(1 − log10(vol/mcap × 100 + 1) / 2, 0, 1)
+                 → 0% ratio = 1.0 · 10% ≈ 0.48 · ≥99% = 0
+sizeRisk       = clamp(1 − (log10(mcap) − 5) / 4, 0, 1)
+                 → $100k = 1.0 · $10M = 0.5 · ≥$1B = 0
+volatilityRisk = clamp((|24h %| + |7d %| / 2) / 60, 0, 1)
+drawdownRisk   = clamp(|distance from ATH %| / 100, 0, 1)
+                 (0.5 neutral when ATH data is missing)</pre>
+      <ul class="legend">
+        <li><span class="pill pill-low">0–39 calmer</span> deeper, larger, steadier</li>
+        <li><span class="pill pill-mid">40–69 watch</span> tradable, but size your exit first</li>
+        <li><span class="pill pill-high">70–100 hot</span> thin / tiny / violent — assume you may not get out</li>
+      </ul>
+      <p class="fineprint">This is a screening aid, not financial advice. Liquidity* is a volume/market-cap proxy;
+      always check real pool depth (e.g. on a Solana DEX / Solscan) before trading.</p>
+    </section>
+
+    <section class="panel" aria-label="Decision log">
+      <div class="controls-head">
+        <h2>Decision log</h2>
+        <div class="controls-tools">
+          <button id="logExportBtn" class="btn btn-ghost btn-sm" type="button">Copy JSON</button>
+          <button id="logClearBtn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+        </div>
+      </div>
+      <p class="lede">Why did you watch, skip or research a token? Write it down <em>before</em> the chart moves.
+      Entries live in <code>localStorage</code>; watchlist changes are logged automatically.</p>
+      <div class="log-form">
+        <select id="logToken" aria-label="Token for this decision"></select>
+        <select id="logVerdict" aria-label="Verdict">
+          <option value="WATCH">👀 Watch</option>
+          <option value="RESEARCH">🔎 Research more</option>
+          <option value="AVOID">🚫 Avoid</option>
+          <option value="HOLD">✋ Hold / no action</option>
+        </select>
+        <input id="logNote" type="text" placeholder="Reason in one line — e.g. volume real but mcap tiny" maxlength="180">
+        <button id="logAddBtn" class="btn btn-primary btn-sm" type="button">Log decision</button>
+      </div>
+      <ul id="logList" class="log-list"></ul>
+    </section>
+  </div>
+
+  <footer>
+    <p><strong>LongTail Radar</strong> — built new for the Superteam × CoinGecko “Long Tail” hackathon (Dec 2026).
+    CoinGecko API is the data core; Solana is the chain (ecosystem universe, mint addresses, Solscan links,
+    read-only wallet connect — this app never asks you to sign or send a transaction).</p>
+    <p>Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>. Not financial advice.</p>
+  </footer>
+</main>
+
+<div id="detailOverlay" class="overlay" hidden>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <button id="detailClose" class="btn btn-ghost btn-sm drawer-close" type="button">✕ Close</button>
+    <div id="detailBody"></div>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
